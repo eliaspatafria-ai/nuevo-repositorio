@@ -4,7 +4,9 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Cloud,
   Minus,
+  Package,
   Plus,
   TrendingUp,
 } from 'lucide-react';
@@ -114,25 +116,58 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   if (items.length === 0) {
     return (
-      <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center max-w-2xl mx-auto mt-8">
-        <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-          {isEs
-            ? `Tu espacio «${workspace.name}» está listo en la nube`
-            : `Your cloud space "${workspace.name}" is ready`}
-        </h2>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto leading-relaxed">
-          {isEs
-            ? 'Aún no hay productos registrados aquí. Agrega el primer artículo para comenzar a controlar existencias, fechas y movimientos.'
-            : 'No items registered yet. Add your first product to start tracking stock, dates, and movements.'}
-        </p>
-        <button
-          type="button"
-          onClick={onOpenNewProduct}
-          className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{t(language, 'addFirstProduct')}</span>
-        </button>
+      <div className="relative isolate max-w-5xl mx-auto mt-5 overflow-hidden rounded-2xl border border-blue-100 dark:border-blue-900/60 bg-gradient-to-br from-sky-50 via-white to-blue-50 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/50 shadow-sm">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-blue-200/35 blur-3xl dark:bg-blue-500/10"
+        />
+        <div className="relative grid gap-8 p-6 sm:p-9 md:grid-cols-[1fr_auto] md:items-center">
+          <div>
+            <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-white/80 px-3 py-1 text-xs font-medium text-emerald-700 dark:border-emerald-900/70 dark:bg-slate-900/70 dark:text-emerald-300">
+              <Cloud className="h-3.5 w-3.5" />
+              {isEs ? 'Tu espacio está sincronizado' : 'Your space is synced'}
+            </span>
+            <h2 className="mt-4 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+              {isEs
+                ? `¡Bienvenido! ${workspace.name} está listo.`
+                : `Welcome! ${workspace.name} is ready.`}
+            </h2>
+            <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              {isEs
+                ? 'Agrega tu primer producto para empezar a controlar existencias, fechas y movimientos desde cualquier dispositivo.'
+                : 'Add your first product to track stock, dates, and activity from any device.'}
+            </p>
+            <button
+              type="button"
+              onClick={onOpenNewProduct}
+              className="mt-6 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-blue-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t(language, 'addFirstProduct')}</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="hidden md:flex md:flex-col md:items-center md:gap-3" aria-hidden="true">
+            <div className="flex h-28 w-28 items-center justify-center rounded-3xl border border-white/80 bg-white/80 text-blue-700 shadow-lg shadow-blue-900/5 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300">
+              <Package className="h-14 w-14" strokeWidth={1.4} />
+            </div>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {isEs ? 'Tu inventario comienza aquí' : 'Your inventory starts here'}
+            </span>
+          </div>
+        </div>
+
+        <div className="relative grid gap-3 border-t border-blue-100/80 bg-white/50 px-6 py-4 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/20 dark:text-slate-300 sm:grid-cols-3 sm:px-9">
+          {[t(language, 'addFirstProduct'), isEs ? 'Organiza por categorías' : 'Organize by category', isEs ? 'Revisa alertas y movimientos' : 'Review alerts and activity'].map((step, index) => (
+            <div key={step} className="flex items-center gap-2.5">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-100 font-semibold text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
+                {index + 1}
+              </span>
+              <span>{step}</span>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -458,3 +493,4 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     </div>
   );
 };
+
