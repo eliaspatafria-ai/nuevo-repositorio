@@ -1,0 +1,69 @@
+plugins {
+    id 'com.android.application'
+}
+
+def twaManifest = [
+    applicationId: 'com.todostock.app',
+    hostName: System.getenv("TODOSTOCK_HOST") ?: 'todostock.onrender.com',
+    launchUrl: '/',
+    name: 'TodoStock',
+    launcherName: 'TodoStock',
+    themeColor: '#1D4ED8',
+    themeColorDark: '#0F172A',
+    navigationColor: '#0F172A',
+    navigationColorDark: '#0F172A',
+    navigationDividerColor: '#E2E8F0',
+    navigationDividerColorDark: '#1E293B',
+    backgroundColor: '#F8FAFC',
+    enableNotifications: true,
+    splashScreenFadeOutDuration: 300,
+    fallbackType: 'customtabs',
+    enableSiteSettingsShortcut: 'true',
+    orientation: 'default'
+]
+
+android {
+    namespace 'com.todostock.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId twaManifest.applicationId
+        minSdk 23
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+
+        resValue "string", "appName", twaManifest.name
+        resValue "string", "launcherName", twaManifest.launcherName
+        resValue "string", "launchUrl", "https://" + twaManifest.hostName + twaManifest.launchUrl
+        resValue "string", "hostName", twaManifest.hostName
+        resValue "string", "assetStatements", """[{ "relation": ["delegate_permission/common.handle_all_urls"], "target": { "namespace": "web", "site": "https://${twaManifest.hostName}" } }]"""
+        resValue "string", "providerAuthority", twaManifest.applicationId + ".fileprovider"
+        resValue "string", "fallbackType", twaManifest.fallbackType
+        resValue "string", "webManifestUrl", "https://" + twaManifest.hostName + "/manifest.webmanifest"
+        resValue "bool", "enableNotification", twaManifest.enableNotifications.toString()
+        resValue "bool", "enableSiteSettingsShortcut", twaManifest.enableSiteSettingsShortcut
+        resValue "string", "orientation", twaManifest.orientation
+        resValue "integer", "splashScreenFadeOutDuration", twaManifest.splashScreenFadeOutDuration.toString()
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

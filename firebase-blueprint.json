@@ -1,0 +1,260 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated to the authenticated owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "preferredLanguage": { "type": "string", "enum": ["es", "en"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Server-managed subscription plan status for TodoStock (read-only for owner).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "plan": { "type": "string", "enum": ["free", "pro", "business"] },
+        "status": { "type": "string", "enum": ["active", "trialing", "pending", "cancelled", "past_due"] },
+        "provider": { "type": "string", "enum": ["none", "paddle", "admin"] },
+        "providerSubscriptionId": { "type": "string", "maxLength": 160 },
+        "trialEndsAt": { "type": "string", "maxLength": 40 },
+        "nextBilledAt": { "type": "string", "maxLength": 40 },
+        "currentPeriodEnd": { "type": "string", "maxLength": 40 },
+        "cancelAtPeriodEnd": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "plan", "status", "provider", "cancelAtPeriodEnd", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Inventory space belonging to a specific user (Home or Business).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "mode": { "type": "string", "enum": ["hogar", "negocio"] },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 5 },
+        "categories": { "type": "array", "description": "Up to 30 category labels." },
+        "locations": { "type": "array", "description": "Up to 30 location labels." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "mode", "currency", "categories", "locations", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Product or asset tracked inside a workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "model": { "type": "string", "maxLength": 80 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "minStock": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "unitCost": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 100 },
+        "purchaseDate": { "type": "string", "maxLength": 20 },
+        "warrantyDate": { "type": "string", "maxLength": 20 },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "photoDataUrl": { "type": "string", "maxLength": 180000 },
+        "aiSuggested": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "name",
+        "description",
+        "brand",
+        "model",
+        "sku",
+        "category",
+        "location",
+        "quantity",
+        "minStock",
+        "unit",
+        "unitCost",
+        "supplier",
+        "purchaseDate",
+        "warrantyDate",
+        "expiryDate",
+        "photoDataUrl",
+        "aiSuggested",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProductDocument": {
+      "title": "ProductDocument",
+      "description": "Invoice, warranty certificate, or manual attached to an inventory item.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "docType": { "type": "string", "enum": ["invoice", "warranty", "manual", "other"] },
+        "issuer": { "type": "string", "maxLength": 120 },
+        "docNumber": { "type": "string", "maxLength": 80 },
+        "issueDate": { "type": "string", "maxLength": 20 },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "fileDataUrl": { "type": "string", "maxLength": 220000 },
+        "fileName": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "itemId",
+        "title",
+        "docType",
+        "issuer",
+        "docNumber",
+        "issueDate",
+        "expiryDate",
+        "notes",
+        "fileDataUrl",
+        "fileName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable stock movement audit entry inside a workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["entrada", "salida", "ajuste"] },
+        "quantityDelta": { "type": "number" },
+        "previousQuantity": { "type": "number" },
+        "newQuantity": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "itemId",
+        "itemName",
+        "type",
+        "quantityDelta",
+        "previousQuantity",
+        "newQuantity",
+        "unit",
+        "reason",
+        "createdAt"
+      ]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Team collaborator invited to a Business plan workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "editor", "viewer"] },
+        "status": { "type": "string", "enum": ["invited", "active"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "memberEmail",
+        "memberName",
+        "role",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminSetting": {
+      "title": "AdminSetting",
+      "description": "Server-locked configuration document (blocked to all client writes/reads).",
+      "type": "object",
+      "properties": {
+        "paymentsEnabled": { "type": "boolean" },
+        "announcement": { "type": "string", "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["paymentsEnabled", "updatedAt"]
+    },
+    "PaddleTransaction": {
+      "title": "PaddleTransaction",
+      "description": "Server-only Paddle Sandbox checkout transaction verification record.",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "plan": { "type": "string", "enum": ["pro", "business"] },
+        "status": { "type": "string", "enum": ["created", "completed", "failed"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transactionId", "userId", "plan", "status", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile document per authenticated user."
+    },
+    "/subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Read-only subscription status managed exclusively by verified server checks."
+    },
+    "/adminSettings/{docId}": {
+      "schema": { "$ref": "#/entities/AdminSetting" },
+      "description": "Server-locked admin settings; denied to all direct client access."
+    },
+    "/paddleTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/PaddleTransaction" },
+      "description": "Server-locked Paddle transaction log; denied to all direct client access."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "User-owned inventory workspaces."
+    },
+    "/workspaces/{workspaceId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Inventory items belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/items/{itemId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/ProductDocument" },
+      "description": "Invoices, warranties, and manuals linked to an item."
+    },
+    "/workspaces/{workspaceId}/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Append-only stock movement entries for a workspace."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Team members collaborating in a Business workspace."
+    }
+  }
+}

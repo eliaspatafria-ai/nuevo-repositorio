@@ -1,0 +1,12 @@
+{
+  "projectId": "todostockplux",
+  "appId": "1:677328252316:web:7d73df8cbd6be003c52c59",
+  "apiKey": "AIzaSyAZk9OqLT2r1XQTzCURYgmmiaFzBLo8MZE",
+  "authDomain": "todostockplux.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "todostockplux.firebasestorage.app",
+  "messagingSenderId": "677328252316",
+  "measurementId": "G-BFP004JCRM",
+  "oAuthClientId": "",
+  "recaptchaSiteKey": ""
+}

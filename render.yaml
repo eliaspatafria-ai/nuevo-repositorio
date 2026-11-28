@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: todostock-preview
+    runtime: node
+    plan: free
+    buildCommand: npm install --no-package-lock && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: NODE_ENV
+        value: production
+      - key: PADDLE_ENV
+        value: sandbox
