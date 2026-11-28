@@ -2,12 +2,14 @@ import React, { useMemo } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Bell,
   CheckCircle2,
   Clock,
   Cloud,
   Minus,
   Package,
   Plus,
+  Tags,
   TrendingUp,
 } from 'lucide-react';
 import { t } from '../i18n/translations';
@@ -113,6 +115,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [items]);
 
   const recentMovements = movements.slice(0, 6);
+  const setupSteps = [
+    { icon: Package, label: t(language, 'addFirstProduct') },
+    { icon: Tags, label: isEs ? 'Organiza por categorías' : 'Organize by category' },
+    { icon: Bell, label: isEs ? 'Revisa alertas y movimientos' : 'Review alerts and activity' },
+  ];
 
   if (items.length === 0) {
     return (
@@ -149,8 +156,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="hidden md:flex md:flex-col md:items-center md:gap-3" aria-hidden="true">
-            <div className="flex h-28 w-28 items-center justify-center rounded-3xl border border-white/80 bg-white/80 text-blue-700 shadow-lg shadow-blue-900/5 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300">
-              <Package className="h-14 w-14" strokeWidth={1.4} />
+            <div className="group relative flex h-28 w-28 items-center justify-center">
+              <div className="absolute inset-1 rounded-3xl bg-blue-300/25 motion-safe:animate-pulse motion-reduce:animate-none dark:bg-blue-500/10" />
+              <div className="relative flex h-28 w-28 items-center justify-center rounded-3xl border border-white/80 bg-white/80 text-blue-700 shadow-lg shadow-blue-900/5 transition-transform duration-300 group-hover:-rotate-3 group-hover:scale-105 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300">
+                <Package className="h-14 w-14" strokeWidth={1.4} />
+              </div>
             </div>
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               {isEs ? 'Tu inventario comienza aquí' : 'Your inventory starts here'}
@@ -159,12 +169,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="relative grid gap-3 border-t border-blue-100/80 bg-white/50 px-6 py-4 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/20 dark:text-slate-300 sm:grid-cols-3 sm:px-9">
-          {[t(language, 'addFirstProduct'), isEs ? 'Organiza por categorías' : 'Organize by category', isEs ? 'Revisa alertas y movimientos' : 'Review alerts and activity'].map((step, index) => (
-            <div key={step} className="flex items-center gap-2.5">
+          {setupSteps.map(({ icon: StepIcon, label }, index) => (
+            <div key={label} className="flex items-center gap-2.5">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-100 font-semibold text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
                 {index + 1}
               </span>
-              <span>{step}</span>
+              <StepIcon className="h-4 w-4 shrink-0 text-blue-700 dark:text-blue-300" />
+              <span>{label}</span>
             </div>
           ))}
         </div>
