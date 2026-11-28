@@ -433,6 +433,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
   };
 
   const isTrialing = subscription.status === 'trialing';
+  const isAdminAccess = subscription.provider === 'admin';
   const currentPlanLabel =
     hasConfirmedPro && subscription.plan === 'business'
       ? isEs
@@ -495,9 +496,13 @@ export const PlansView: React.FC<PlansViewProps> = ({
           {isEs ? 'Planes y suscripción' : 'Plans & subscription'}
         </h1>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          {isEs
-            ? 'Prueba Pro o Negocio 1 mes gratis en Paddle Sandbox con todos los métodos de pago habilitados para tu cuenta. Sin cobro durante el mes gratis.'
-            : 'Try Pro or Business free for 1 month in Paddle Sandbox using any enabled payment method available to you. $0 charged during the trial.'}
+          {isAdminAccess
+            ? isEs
+              ? 'Tu cuenta administradora tiene acceso gratuito al Plan Negocio. No se te cobrará.'
+              : 'Your administrator account has free access to the Business Plan. You will not be charged.'
+            : isEs
+              ? 'Prueba Pro o Negocio 1 mes gratis en Paddle Sandbox con todos los métodos de pago habilitados para tu cuenta. Sin cobro durante el mes gratis.'
+              : 'Try Pro or Business free for 1 month in Paddle Sandbox using any enabled payment method available to you. $0 charged during the trial.'}
         </p>
       </div>
 
@@ -571,9 +576,13 @@ export const PlansView: React.FC<PlansViewProps> = ({
             <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
               <ShieldCheck className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
               <span>
-                {isEs
-                  ? 'Estado verificado con Paddle Sandbox en el servidor'
-                  : 'Server-verified Paddle Sandbox billing'}
+                {isAdminAccess
+                  ? isEs
+                    ? 'Acceso gratuito de administrador verificado en el servidor'
+                    : 'Free administrator access verified by the server'
+                  : isEs
+                    ? 'Estado verificado con Paddle Sandbox en el servidor'
+                    : 'Server-verified Paddle Sandbox billing'}
               </span>
             </div>
 
@@ -590,7 +599,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
                 </button>
               )}
 
-              {hasConfirmedPro && !subscription.cancelAtPeriodEnd && (
+              {subscription.provider === 'paddle' && hasConfirmedPro && !subscription.cancelAtPeriodEnd && (
                 <button
                   type="button"
                   onClick={() => setConfirmCancelOpen((v) => !v)}
@@ -604,7 +613,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
           </div>
         </div>
 
-        {confirmCancelOpen && hasConfirmedPro && (
+        {confirmCancelOpen && subscription.provider === 'paddle' && hasConfirmedPro && (
           <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               {isTrialing
