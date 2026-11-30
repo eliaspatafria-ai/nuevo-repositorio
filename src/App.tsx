@@ -5,6 +5,7 @@
 
 import { useMemo, useState } from 'react';
 import { AdminView } from './components/AdminView';
+import { AdSenseSlot } from './components/AdSenseSlot';
 import { AlertsView } from './components/AlertsView';
 import { AuthView } from './components/AuthView';
 import { BackupView } from './components/BackupView';
@@ -90,6 +91,9 @@ export default function App() {
     return 'dashboard';
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const adsenseClientId = import.meta.env.VITE_ADSENSE_PUBLISHER_ID as string | undefined;
+  const dashboardAdSlot = import.meta.env.VITE_ADSENSE_SLOT_DASHBOARD as string | undefined;
+  const inventoryAdSlot = import.meta.env.VITE_ADSENSE_SLOT_INVENTORY as string | undefined;
 
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
@@ -426,6 +430,13 @@ export default function App() {
               getIdToken={getIdToken}
               onSubscriptionChanged={refreshBillingStatus}
             />
+          )}
+
+          {subscription.plan === 'free' && activeView === 'dashboard' && (
+            <AdSenseSlot clientId={adsenseClientId} slotId={dashboardAdSlot} />
+          )}
+          {subscription.plan === 'free' && activeView === 'inventory' && (
+            <AdSenseSlot clientId={adsenseClientId} slotId={inventoryAdSlot} />
           )}
         </main>
       </div>
