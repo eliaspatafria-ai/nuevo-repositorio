@@ -326,7 +326,7 @@ export function useCloudTodoStock() {
           try {
             await setDoc(doc(db, 'workspaces', wsId), {
               ownerId: user.uid,
-              name: languageRef.current === 'en' ? 'My Home' : 'Mi Hogar',
+              name: languageRef.current === 'en' ? 'My Inventory' : 'Mi inventario',
               mode: 'hogar',
               currency: 'USD',
               categories: [...DEFAULT_CATEGORIES_BY_MODE.hogar],
@@ -347,7 +347,12 @@ export function useCloudTodoStock() {
             return {
               id: d.id,
               ownerId: data.ownerId,
-              name: data.name,
+              name:
+                data.name === 'Mi Hogar' || data.name === 'My Home'
+                  ? languageRef.current === 'en'
+                    ? 'My Inventory'
+                    : 'Mi inventario'
+                  : data.name,
               mode: (data.mode === 'negocio' ? 'negocio' : 'hogar') as WorkspaceMode,
               currency: data.currency ?? 'USD',
               categories: Array.isArray(data.categories) ? data.categories : [],
