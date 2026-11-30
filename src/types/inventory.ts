@@ -2,7 +2,7 @@ export type WorkspaceMode = 'hogar' | 'negocio';
 export type Language = 'es' | 'en';
 export type PlanId = 'free' | 'pro' | 'business';
 export type SubscriptionStatus = 'active' | 'trialing' | 'pending' | 'cancelled' | 'past_due';
-export type PaymentProvider = 'none' | 'paddle' | 'admin';
+export type PaymentProvider = 'none' | 'paddle' | 'paypal' | 'admin';
 
 export type AppView =
   | 'dashboard'
@@ -221,6 +221,13 @@ export interface AiDocumentExtraction {
 export interface BillingConfigResponse {
   ok: boolean;
   paymentsEnabled: boolean;
+  paypalConfigured?: boolean;
+  durableSubscriptionStoreConfigured?: boolean;
+  paypalEnv?: 'sandbox' | 'live' | null;
+  paypalClientId?: string;
+  paypalPlanIdPro?: string;
+  paypalPlanIdBusiness?: string;
+  paymentSetupMessage?: string | null;
   paddleConfigured: boolean;
   paddleEnv: 'sandbox';
   sandboxGuardError?: string | null;

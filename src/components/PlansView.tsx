@@ -21,6 +21,13 @@ import { formatShortDate } from '../utils/inventoryUtils';
 
 declare global {
   interface Window {
+    paypal?: {
+      Buttons: (options: {
+        createSubscription: (data: unknown, actions: { subscription: { create: (options: { plan_id: string; custom_id: string }) => Promise<string> } }) => Promise<string>;
+        onApprove: (data: { subscriptionID?: string }) => void | Promise<void>;
+        onError?: (error: unknown) => void;
+      }) => { render: (selector: HTMLElement) => Promise<void> };
+    };
     Paddle?: {
       Environment?: {
         set: (env: 'sandbox' | 'production') => void;
@@ -44,12 +51,32 @@ declare global {
 }
 
 interface PlansViewProps {
+  userId: string;
   language: Language;
   subscription: SubscriptionInfo;
   totalProductCount: number;
   hasConfirmedPro: boolean;
   getIdToken: () => Promise<string | null>;
   onRefreshBilling: (force?: boolean) => Promise<void>;
+}
+
+function loadPayPalScript(clientId: string, currency = 'USD'): Promise<boolean> {
+  if (typeof window === 'undefined' || !clientId) return Promise.resolve(false);
+  if (window.paypal?.Buttons) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    const params = new URLSearchParams({
+      'client-id': clientId,
+      vault: 'true',
+      intent: 'subscription',
+      currency,
+    });
+    script.src = `https://www.paypal.com/sdk/js?${params.toString()}`;
+    script.async = true;
+    script.onload = () => resolve(Boolean(window.paypal?.Buttons));
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
 }
 
 function loadPaddleScript(): Promise<boolean> {
@@ -86,6 +113,7 @@ function getFallbackFirstChargeDateIso(): string {
 }
 
 export const PlansView: React.FC<PlansViewProps> = ({
+  userId,
   language,
   subscription,
   totalProductCount,
@@ -100,6 +128,8 @@ export const PlansView: React.FC<PlansViewProps> = ({
   const [syncingStatus, setSyncingStatus] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [paypalButtonReady, setPaypalButtonReady] = useState(false);
+  const paypalButtonHostRef = useRef<HTMLDivElement>(null);
   const [statusMessage, setStatusMessage] = useState<{
     tone: 'info' | 'warning' | 'success';
     text: string;
@@ -275,11 +305,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
     },
   ];
 
-  const paymentsEnabled = Boolean(
-    billingConfig?.paymentsEnabled &&
-      billingConfig?.paddleConfigured &&
-      !billingConfig?.sandboxGuardError
-  );
+  const paymentsEnabled = Boolean(billingConfig?.paymentsEnabled && billingConfig?.paypalConfigured);
 
   const handleManualSync = async () => {
     setSyncingStatus(true);
@@ -289,108 +315,59 @@ export const PlansView: React.FC<PlansViewProps> = ({
       setStatusMessage({
         tone: 'info',
         text: isEs
-          ? 'Estado de suscripción verificado directamente con Paddle en el servidor.'
-          : 'Subscription status verified directly with Paddle on the server.',
+          ? 'Estado de suscripción verificado en el servidor.'
+          : 'Subscription status verified on the server.',
       });
     } finally {
       setSyncingStatus(false);
     }
   };
 
-  const handlePaddleCheckout = async (planId: 'pro' | 'business') => {
+  const handlePayPalCheckout = async (planId: 'pro' | 'business') => {
     setLoadingPlan(planId);
     setStatusMessage(null);
     try {
-      const token = await getIdToken();
-      if (!token) {
+      if (!billingConfig?.paypalClientId || !userId) {
         setStatusMessage({
           tone: 'warning',
-          text: isEs ? 'Inicia sesión para gestionar tu suscripción.' : 'Sign in required.',
+          text: isEs ? 'PayPal no está listo. Actualiza la página e inténtalo de nuevo.' : 'PayPal is not ready. Refresh and try again.',
         });
         return;
       }
-
-      const res = await fetch('/api/billing/paddle/create-transaction', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ plan: planId }),
-      });
-
-      const data = (await res.json()) as {
-        ok?: boolean;
-        transactionId?: string;
-        checkoutUrl?: string;
-        clientToken?: string;
-        error?: string;
-      };
-
-      if (!res.ok || !data.ok || !data.transactionId) {
-        setStatusMessage({
-          tone: 'warning',
-          text:
-            data.error ??
-            (isEs
-              ? 'Los pagos permanecen desactivados hasta configurar Paddle Sandbox en el servidor.'
-              : 'Payments remain disabled until Paddle Sandbox is configured.'),
-        });
+      const plan = billingConfig.plans.find((item) => item.id === planId);
+      const planIdFromConfig = planId === 'pro' ? billingConfig.paypalPlanIdPro : billingConfig.paypalPlanIdBusiness;
+      if (!plan?.configured || !planIdFromConfig) {
+        setStatusMessage({ tone: 'warning', text: isEs ? 'Este plan todavía no está configurado en PayPal.' : 'This plan is not configured in PayPal yet.' });
         return;
       }
-
-      setDisclosurePlan(null);
-
-      const tokenToUse = data.clientToken || billingConfig?.clientToken || '';
-      if (tokenToUse) {
-        const loaded = await loadPaddleScript();
-        if (loaded && window.Paddle?.Initialize && window.Paddle?.Checkout) {
-          pendingTxIdRef.current = data.transactionId;
-          if (initializedTokenRef.current !== tokenToUse) {
-            window.Paddle.Environment?.set('sandbox');
-            window.Paddle.Initialize({
-              token: tokenToUse,
-              eventCallback: (evt) => {
-                if (evt.name === 'checkout.completed') {
-                  const completedTx = evt.data?.transaction_id ?? pendingTxIdRef.current;
-                  if (completedTx) {
-                    void verifyTxRef.current(completedTx);
-                  }
-                }
-              },
-            });
-            initializedTokenRef.current = tokenToUse;
-          }
-          // Omit allowedPaymentMethods intentionally so Paddle automatically shows
-          // all enabled payment methods available for each customer's country/device.
-          window.Paddle.Checkout.open({
-            transactionId: data.transactionId,
-            settings: {
-              displayMode: 'overlay',
-              locale: isEs ? 'es' : 'en',
-            },
+      const loaded = await loadPayPalScript(billingConfig.paypalClientId);
+      if (!loaded || !window.paypal?.Buttons || !paypalButtonHostRef.current) throw new Error('No se pudo cargar PayPal.');
+      setPaypalButtonReady(true);
+      paypalButtonHostRef.current.replaceChildren();
+      await window.paypal.Buttons({
+        createSubscription: (_data, actions) => actions.subscription.create({ plan_id: planIdFromConfig, custom_id: userId }),
+        onApprove: async (data) => {
+          if (!data.subscriptionID) throw new Error('PayPal no devolvió el identificador de suscripción.');
+          const token = await getIdToken();
+          if (!token) throw new Error(isEs ? 'Vuelve a iniciar sesión.' : 'Please sign in again.');
+          const response = await fetch('/api/billing/paypal/verify-subscription', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ subscriptionId: data.subscriptionID }),
           });
-          return;
-        }
-      }
-
-      if (data.checkoutUrl) {
-        window.location.assign(data.checkoutUrl);
-        return;
-      }
-
-      setStatusMessage({
-        tone: 'info',
-        text: isEs
-          ? 'Transacción creada en Paddle Sandbox, pero falta agregar PADDLE_CLIENT_TOKEN (test_...) en el servidor o configurar un Default Payment Link en Paddle Sandbox.'
-          : 'Transaction created in Paddle Sandbox; configure PADDLE_CLIENT_TOKEN (test_...) or Default Payment Link in Paddle Sandbox.',
-      });
-    } catch {
+          const result = (await response.json()) as { ok?: boolean; verified?: boolean; error?: string };
+          if (!response.ok || !result.verified) throw new Error(result.error ?? 'PayPal no pudo verificar la suscripción.');
+          setDisclosurePlan(null);
+          setPaypalButtonReady(false);
+          setStatusMessage({ tone: 'success', text: isEs ? 'Suscripción confirmada con PayPal. Tu plan está activo.' : 'PayPal subscription confirmed. Your plan is active.' });
+          await onRefreshBilling(true);
+        },
+        onError: (error) => setStatusMessage({ tone: 'warning', text: error instanceof Error ? error.message : (isEs ? 'PayPal no pudo completar la suscripción.' : 'PayPal could not complete the subscription.') }),
+      }).render(paypalButtonHostRef.current);
+    } catch (error) {
       setStatusMessage({
         tone: 'warning',
-        text: isEs
-          ? 'No se pudo conectar con Paddle Sandbox desde el servidor.'
-          : 'Could not reach server Paddle Sandbox checkout.',
+        text: error instanceof Error ? error.message : (isEs ? 'No se pudo conectar con PayPal.' : 'Could not connect to PayPal.'),
       });
     } finally {
       setLoadingPlan(null);
@@ -403,7 +380,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
     try {
       const token = await getIdToken();
       if (!token) return;
-      const res = await fetch('/api/billing/paddle/cancel', {
+      const res = await fetch(subscription.provider === 'paypal' ? '/api/billing/paypal/cancel' : '/api/billing/paddle/cancel', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -501,17 +478,10 @@ export const PlansView: React.FC<PlansViewProps> = ({
               ? 'Tu cuenta administradora tiene acceso gratuito al Plan Negocio. No se te cobrará.'
               : 'Your administrator account has free access to the Business Plan. You will not be charged.'
             : isEs
-              ? 'Prueba Pro o Negocio 1 mes gratis en Paddle Sandbox con todos los métodos de pago habilitados para tu cuenta. Sin cobro durante el mes gratis.'
-              : 'Try Pro or Business free for 1 month in Paddle Sandbox using any enabled payment method available to you. $0 charged during the trial.'}
+              ? 'Prueba Pro o Negocio durante 1 mes gratis con PayPal. Antes de confirmar verás el precio mensual y la fecha del primer cobro.'
+              : 'Try Pro or Business free for 1 month with PayPal. Before confirming, you will see the monthly price and first charge date.'}
         </p>
       </div>
-
-      {billingConfig?.sandboxGuardError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300 p-4 text-xs flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="leading-relaxed">{billingConfig.sandboxGuardError}</span>
-        </div>
-      )}
 
       {statusMessage && (
         <div
@@ -580,14 +550,14 @@ export const PlansView: React.FC<PlansViewProps> = ({
                   ? isEs
                     ? 'Acceso gratuito de administrador verificado en el servidor'
                     : 'Free administrator access verified by the server'
-                  : isEs
-                    ? 'Estado verificado con Paddle Sandbox en el servidor'
-                    : 'Server-verified Paddle Sandbox billing'}
+          : isEs
+            ? 'Estado verificado directamente con el proveedor de pago'
+            : 'Status verified directly with the payment provider'}
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {subscription.provider === 'paddle' && (
+              {(subscription.provider === 'paddle' || subscription.provider === 'paypal') && (
                 <button
                   type="button"
                   disabled={syncingStatus}
@@ -595,11 +565,11 @@ export const PlansView: React.FC<PlansViewProps> = ({
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncingStatus ? 'animate-spin' : ''}`} />
-                  <span>{isEs ? 'Verificar con Paddle' : 'Verify with Paddle'}</span>
+                  <span>{isEs ? 'Verificar suscripción' : 'Verify subscription'}</span>
                 </button>
               )}
 
-              {subscription.provider === 'paddle' && hasConfirmedPro && !subscription.cancelAtPeriodEnd && (
+              {(subscription.provider === 'paddle' || subscription.provider === 'paypal') && hasConfirmedPro && !subscription.cancelAtPeriodEnd && (
                 <button
                   type="button"
                   onClick={() => setConfirmCancelOpen((v) => !v)}
@@ -613,7 +583,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
           </div>
         </div>
 
-        {confirmCancelOpen && subscription.provider === 'paddle' && hasConfirmedPro && (
+        {confirmCancelOpen && (subscription.provider === 'paddle' || subscription.provider === 'paypal') && hasConfirmedPro && (
           <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               {isTrialing
@@ -654,6 +624,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
           const isPaid = plan.id === 'pro' || plan.id === 'business';
           const serverPlan = billingConfig?.plans.find((p) => p.id === plan.id);
           const hasPriceIssue = Boolean(serverPlan?.priceIssue);
+          const planPaymentsEnabled = Boolean(paymentsEnabled && serverPlan?.configured);
 
           return (
             <div
@@ -723,28 +694,29 @@ export const PlansView: React.FC<PlansViewProps> = ({
                   <>
                     <button
                       type="button"
-                      disabled={!paymentsEnabled || loadingPlan === plan.id}
+                      disabled={!planPaymentsEnabled || loadingPlan === plan.id}
                       onClick={() => {
+                        setPaypalButtonReady(false);
                         setStatusMessage(null);
                         setDisclosurePlan(plan.id as 'pro' | 'business');
                       }}
                       className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold transition-colors ${
-                        paymentsEnabled
+                        planPaymentsEnabled
                           ? 'bg-blue-700 hover:bg-blue-800 text-white'
                           : 'border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 cursor-not-allowed'
                       }`}
                     >
-                      {!paymentsEnabled && <Lock className="w-3.5 h-3.5" />}
+                        {!planPaymentsEnabled && <Lock className="w-3.5 h-3.5" />}
                       <span>
                         {loadingPlan === plan.id
                           ? '...'
-                          : paymentsEnabled
+                          : planPaymentsEnabled
                             ? isEs
                               ? 'Probar 1 mes gratis'
                               : 'Start 1-month free trial'
                             : isEs
-                              ? 'Pagos desactivados hasta configurar Paddle Sandbox'
-                              : 'Payments disabled until Paddle Sandbox is configured'}
+                              ? 'Plan no disponible en PayPal'
+                              : 'Plan unavailable in PayPal'}
                       </span>
                     </button>
                     {paymentsEnabled && hasPriceIssue && (
@@ -824,8 +796,8 @@ export const PlansView: React.FC<PlansViewProps> = ({
                   <Check className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
                   <span>
                     {isEs
-                      ? 'Paddle Sandbox mostrará automáticamente los métodos de pago habilitados para tu país y dispositivo (tarjeta, PayPal u otros compatibles) para validar tu registro, sin realizar cobros durante el mes gratis.'
-                      : 'Paddle Sandbox automatically displays all enabled payment methods available for your country and device (card, PayPal, or other supported options) with $0 charged during the free month.'}
+                      ? 'PayPal solicitará el método de pago y mostrará el importe de hoy y la fecha de renovación antes de confirmar. No se cobrará durante el mes gratis.'
+                      : 'PayPal will show the payment method, today’s amount, and renewal date before confirmation. Nothing is charged during the free month.'}
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
@@ -840,8 +812,8 @@ export const PlansView: React.FC<PlansViewProps> = ({
                   <Check className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
                   <span>
                     {isEs
-                      ? 'Cómo cancelar sin cobro: entra en Planes → «Cancelar suscripción» (o usa el enlace de Paddle en tu correo) antes de que termine el mes gratis y no se te cobrará nada.'
-                      : 'How to cancel free: go to Plans → "Cancel subscription" before the free month ends and you will not be charged.'}
+                      ? 'Cómo cancelar: entra en Planes → «Cancelar suscripción» antes de la fecha de renovación para detener los próximos cobros.'
+                      : 'To cancel, go to Plans → “Cancel subscription” before the renewal date to stop future charges.'}
                   </span>
                 </li>
               </ul>
@@ -855,50 +827,49 @@ export const PlansView: React.FC<PlansViewProps> = ({
               <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setDisclosurePlan(null)}
+                  onClick={() => { setDisclosurePlan(null); setPaypalButtonReady(false); }}
                   className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
                 >
                   {isEs ? 'Volver' : 'Back'}
                 </button>
-                <button
-                  type="button"
-                  disabled={
-                    loadingPlan === disclosurePlan ||
-                    Boolean(disclosureConfigPlan?.priceIssue)
-                  }
-                  onClick={() => void handlePaddleCheckout(disclosurePlan)}
-                  className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold"
-                >
-                  {loadingPlan === disclosurePlan
-                    ? '...'
-                    : isEs
-                      ? 'Continuar a Paddle Sandbox ($0 hoy)'
-                      : 'Continue to Paddle Sandbox ($0 today)'}
-                </button>
+                {!paypalButtonReady && (
+                  <button
+                    type="button"
+                    disabled={loadingPlan === disclosurePlan || Boolean(disclosureConfigPlan?.priceIssue)}
+                    onClick={() => void handlePayPalCheckout(disclosurePlan)}
+                    className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-semibold"
+                  >
+                    {loadingPlan === disclosurePlan ? '...' : isEs ? 'Continuar con PayPal ($0 hoy)' : 'Continue with PayPal ($0 today)'}
+                  </button>
+                )}
               </div>
+              <div
+                ref={paypalButtonHostRef}
+                className={`px-5 pb-5 ${paypalButtonReady ? '' : 'hidden'}`}
+              />
             </div>
           </div>
         </div>
       )}
 
-      {/* Paddle Sandbox Checkout Status Notice */}
+      {/* PayPal subscription status */}
       <section className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6">
         <div className="flex items-start gap-3">
           <CreditCard className="w-5 h-5 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
           <div className="space-y-1.5">
             <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
               {isEs
-                ? 'Estado de Paddle Billing (Métodos automáticos · Solo Sandbox)'
-                : 'Paddle Billing Status (Automatic Payment Methods · Sandbox Only)'}
+                ? 'Estado de suscripciones PayPal'
+                : 'PayPal subscription status'}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               {paymentsEnabled
                 ? isEs
-                  ? 'Paddle está conectado exclusivamente en modo prueba (Sandbox) con 1 mes gratis en Pro ($3,99/mes) y Negocio ($7,99/mes). El estado de cada suscripción y las cancelaciones se verifican directamente con Paddle en el servidor.'
-                  : 'Paddle is connected exclusively in Sandbox mode with a 1-month free trial on Pro ($3.99/mo) and Business ($7.99/mo). All subscription states and cancellations are verified server-side with Paddle.'
+                  ? `PayPal está conectado en modo ${billingConfig?.paypalEnv === 'live' ? 'producción' : 'prueba'}. El servidor verifica cada suscripción antes de activar el plan.`
+                  : `PayPal is connected in ${billingConfig?.paypalEnv === 'live' ? 'live' : 'sandbox'} mode. The server verifies each subscription before activating a plan.`
                 : isEs
-                  ? 'Los pagos permanecen desactivados hasta que configures PADDLE_API_KEY, PADDLE_WEBHOOK_SECRET, PADDLE_PRICE_ID_PRO y PADDLE_PRICE_ID_BUSINESS de Sandbox en los secretos del servidor. TodoStock sigue funcionando con el Plan Gratis mientras tanto.'
-                  : 'Payments remain disabled until Sandbox PADDLE_API_KEY, PADDLE_WEBHOOK_SECRET, PADDLE_PRICE_ID_PRO, and PADDLE_PRICE_ID_BUSINESS are set on the server. TodoStock runs cleanly on the Free Plan meanwhile.'}
+                  ? billingConfig?.paymentSetupMessage ?? 'Los pagos de PayPal aún no están configurados. TodoStock sigue funcionando con el Plan Gratis.'
+                  : billingConfig?.paymentSetupMessage ?? 'PayPal payments are not configured yet. TodoStock remains available on the Free Plan.'}
             </p>
           </div>
         </div>

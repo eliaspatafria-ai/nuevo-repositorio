@@ -264,7 +264,7 @@ export function useCloudTodoStock() {
               ? d.status
               : 'active',
           provider:
-            d.provider === 'paddle' || d.provider === 'admin'
+            d.provider === 'paddle' || d.provider === 'paypal' || d.provider === 'admin'
               ? d.provider
               : 'none',
           providerSubscriptionId: d.providerSubscriptionId,

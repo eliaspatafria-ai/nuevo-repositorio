@@ -399,6 +399,7 @@ export default function App() {
 
           {activeView === 'plans' && (
             <PlansView
+              userId={user?.uid ?? ''}
               language={language}
               subscription={subscription}
               totalProductCount={totalProductCount}
