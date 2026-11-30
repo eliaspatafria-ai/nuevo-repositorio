@@ -12,6 +12,12 @@ interface FirebaseAppletConfig {
   apiKey: string;
 }
 
+interface FirebaseServiceAccount {
+  project_id: string;
+  client_email: string;
+  private_key: string;
+}
+
 interface VerifiedUser {
   uid: string;
   email: string;
@@ -29,7 +35,7 @@ interface ServerSubscriptionRecord {
   email: string;
   plan: PlanTier;
   status: 'active' | 'trialing' | 'cancelled' | 'past_due';
-  provider: 'none' | 'paddle' | 'admin';
+  provider: 'none' | 'paddle' | 'paypal' | 'admin';
   providerSubscriptionId?: string;
   trialEndsAt?: string;
   nextBilledAt?: string;
@@ -76,6 +82,179 @@ const firebaseConfigPath = path.join(rootDir, 'firebase-applet-config.json');
 const firebaseConfig: FirebaseAppletConfig = fs.existsSync(firebaseConfigPath)
   ? (JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8')) as FirebaseAppletConfig)
   : { projectId: '', apiKey: '' };
+
+function loadFirebaseServiceAccount(): FirebaseServiceAccount | null {
+  const configuredFile = (process.env.FIREBASE_SERVICE_ACCOUNT_FILE ?? '').trim();
+  const secretFile = configuredFile || '/etc/secrets/todostock-service-account.json';
+  let raw = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON ?? '').trim();
+  if (!raw && fs.existsSync(secretFile)) {
+    try {
+      raw = fs.readFileSync(secretFile, 'utf-8').trim();
+    } catch {
+      return null;
+    }
+  }
+  if (!raw) return null;
+  try {
+    const credentials = JSON.parse(raw) as Partial<FirebaseServiceAccount>;
+    if (
+      typeof credentials.project_id !== 'string' ||
+      credentials.project_id !== firebaseConfig.projectId ||
+      typeof credentials.client_email !== 'string' ||
+      typeof credentials.private_key !== 'string'
+    ) {
+      return null;
+    }
+    return credentials as FirebaseServiceAccount;
+  } catch {
+    return null;
+  }
+}
+
+const firebaseServiceAccount = loadFirebaseServiceAccount();
+let firestoreAccessToken: { value: string; expiresAt: number } | null = null;
+let firestoreStoreCheck: { checkedAt: number; available: boolean } | null = null;
+
+async function getFirestoreAccessToken(): Promise<string> {
+  if (!firebaseServiceAccount) throw new Error('El almacenamiento seguro de suscripciones no está configurado.');
+  if (firestoreAccessToken && firestoreAccessToken.expiresAt > Date.now() + 60_000) {
+    return firestoreAccessToken.value;
+  }
+
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const encode = (value: string) => Buffer.from(value).toString('base64url');
+  const unsignedToken = `${encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${encode(
+    JSON.stringify({
+      iss: firebaseServiceAccount.client_email,
+      scope: 'https://www.googleapis.com/auth/datastore',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: issuedAt,
+      exp: issuedAt + 3600,
+    })
+  )}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(unsignedToken);
+  const assertion = `${unsignedToken}.${signer.sign(firebaseServiceAccount.private_key, 'base64url')}`;
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+  });
+  const data = (await response.json()) as { access_token?: string; expires_in?: number };
+  if (!response.ok || !data.access_token) throw new Error('No se pudo autorizar el acceso seguro a Firestore.');
+  firestoreAccessToken = {
+    value: data.access_token,
+    expiresAt: Date.now() + Math.max(60, data.expires_in ?? 3600) * 1000,
+  };
+  return data.access_token;
+}
+
+function firestoreDocumentUrl(userId: string): string {
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/(default)/documents/subscriptions/${encodeURIComponent(userId)}`;
+}
+
+async function readDurableSubscription(userId: string): Promise<ServerSubscriptionRecord | null> {
+  if (!firebaseServiceAccount) return null;
+  const token = await getFirestoreAccessToken();
+  const response = await fetch(firestoreDocumentUrl(userId), {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error('No se pudo consultar la suscripción guardada en Firestore.');
+  const document = (await response.json()) as {
+    fields?: Record<string, { stringValue?: string; booleanValue?: boolean }>;
+  };
+  const fields = document.fields ?? {};
+  const stringField = (name: string) => fields[name]?.stringValue;
+  const user = stringField('userId');
+  const plan = stringField('plan');
+  const status = stringField('status');
+  const provider = stringField('provider');
+  if (
+    user !== userId ||
+    (plan !== 'free' && plan !== 'pro' && plan !== 'business') ||
+    !['active', 'trialing', 'cancelled', 'past_due'].includes(status ?? '') ||
+    !['none', 'paddle', 'paypal', 'admin'].includes(provider ?? '')
+  ) {
+    return null;
+  }
+  return {
+    userId,
+    email: stringField('email') ?? '',
+    plan,
+    status: status as ServerSubscriptionRecord['status'],
+    provider: provider as ServerSubscriptionRecord['provider'],
+    providerSubscriptionId: stringField('providerSubscriptionId'),
+    trialEndsAt: stringField('trialEndsAt'),
+    nextBilledAt: stringField('nextBilledAt'),
+    currentPeriodEnd: stringField('currentPeriodEnd'),
+    cancelAtPeriodEnd: fields.cancelAtPeriodEnd?.booleanValue === true,
+    updatedAt: stringField('updatedAt') ?? new Date().toISOString(),
+  };
+}
+
+async function writeDurableSubscription(record: ServerSubscriptionRecord): Promise<void> {
+  const token = await getFirestoreAccessToken();
+  const updateMask = new URLSearchParams();
+  const fields: Record<string, { stringValue: string } | { booleanValue: boolean }> = {
+    userId: { stringValue: record.userId },
+    email: { stringValue: record.email },
+    plan: { stringValue: record.plan },
+    status: { stringValue: record.status },
+    provider: { stringValue: record.provider },
+    cancelAtPeriodEnd: { booleanValue: record.cancelAtPeriodEnd },
+    updatedAt: { stringValue: record.updatedAt },
+  };
+  for (const key of ['providerSubscriptionId', 'trialEndsAt', 'nextBilledAt', 'currentPeriodEnd'] as const) {
+    if (record[key]) fields[key] = { stringValue: record[key]! };
+  }
+  for (const field of [
+    'userId',
+    'email',
+    'plan',
+    'status',
+    'provider',
+    'providerSubscriptionId',
+    'trialEndsAt',
+    'nextBilledAt',
+    'currentPeriodEnd',
+    'cancelAtPeriodEnd',
+    'updatedAt',
+  ]) {
+    updateMask.append('updateMask.fieldPaths', field);
+  }
+  const response = await fetch(`${firestoreDocumentUrl(record.userId)}?${updateMask.toString()}`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fields }),
+  });
+  if (!response.ok) throw new Error('No se pudo guardar la suscripción de forma permanente en Firestore.');
+}
+
+async function isDurableSubscriptionStoreAvailable(): Promise<boolean> {
+  if (!firebaseServiceAccount) return false;
+  if (firestoreStoreCheck && Date.now() - firestoreStoreCheck.checkedAt < 30_000) {
+    return firestoreStoreCheck.available;
+  }
+  try {
+    const token = await getFirestoreAccessToken();
+    const response = await fetch(firestoreDocumentUrl('todostock-storage-check'), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const available = response.ok || response.status === 404;
+    firestoreStoreCheck = { checkedAt: Date.now(), available };
+    return available;
+  } catch {
+    firestoreStoreCheck = { checkedAt: Date.now(), available: false };
+    return false;
+  }
+}
 
 const stateDir = path.join(rootDir, 'server-data');
 const stateFilePath = path.join(stateDir, 'state.json');
@@ -225,6 +404,211 @@ function getPaddleConfig() {
   };
 }
 
+function getPayPalConfig() {
+  const env = (process.env.PAYPAL_ENV ?? '').trim().toLowerCase();
+  const clientId = (process.env.PAYPAL_CLIENT_ID ?? '').trim();
+  const clientSecret = (process.env.PAYPAL_CLIENT_SECRET ?? '').trim();
+  const planIdPro = (process.env.PAYPAL_PLAN_ID_PRO ?? '').trim();
+  const planIdBusiness = (process.env.PAYPAL_PLAN_ID_BUSINESS ?? '').trim();
+  const validEnv = env === 'sandbox' || env === 'live';
+  const apiBase = env === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+  const configured = validEnv && Boolean(clientId && clientSecret && planIdPro);
+  return {
+    env: validEnv ? env : null,
+    clientId,
+    clientSecret,
+    planIdPro,
+    planIdBusiness,
+    apiBase,
+    configured,
+    durableStoreConfigured: Boolean(firebaseServiceAccount),
+    paymentsEnabled:
+      configured && Boolean(firebaseServiceAccount) && serverState.settings.paymentsActive,
+  };
+}
+
+async function getPayPalAccessToken(paypal: ReturnType<typeof getPayPalConfig>): Promise<string> {
+  if (paypalAccessTokenCache && paypalAccessTokenCache.expiresAt > Date.now() + 60_000) {
+    return paypalAccessTokenCache.value;
+  }
+  const response = await fetch(`${paypal.apiBase}/v1/oauth2/token`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${paypal.clientId}:${paypal.clientSecret}`).toString('base64')}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: 'grant_type=client_credentials',
+  });
+  const data = (await response.json()) as {
+    access_token?: string;
+    expires_in?: number;
+    error_description?: string;
+  };
+  if (!response.ok || !data.access_token) {
+    throw new Error(data.error_description ?? 'PayPal no pudo autorizar la solicitud.');
+  }
+  paypalAccessTokenCache = {
+    value: data.access_token,
+    expiresAt: Date.now() + Math.max(60, data.expires_in ?? 3600) * 1000,
+  };
+  return data.access_token;
+}
+
+async function cancelPayPalSubscription(
+  paypal: ReturnType<typeof getPayPalConfig>,
+  subscriptionId: string,
+  reason: string
+): Promise<void> {
+  const token = await getPayPalAccessToken(paypal);
+  const response = await fetch(
+    `${paypal.apiBase}/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ reason }),
+    }
+  );
+  if (!response.ok && response.status !== 204) throw new Error('PayPal no confirmó la cancelación.');
+}
+
+async function validatePayPalPlan(
+  paypal: ReturnType<typeof getPayPalConfig>,
+  planId: string,
+  tier: 'pro' | 'business'
+): Promise<PayPalPlanValidation> {
+  const cacheKey = `${paypal.env}:${planId}`;
+  const cached = paypalPlanCache.get(cacheKey);
+  if (cached && Date.now() - cached.checkedAt < 30_000) return cached.result;
+  const expectedAmount = tier === 'pro' ? '3.99' : '7.99';
+  let result: PayPalPlanValidation;
+  try {
+    const token = await getPayPalAccessToken(paypal);
+    const response = await fetch(
+      `${paypal.apiBase}/v1/billing/plans/${encodeURIComponent(planId)}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const plan = (await response.json()) as PayPalPlanResponse;
+    const trialCycles = plan.billing_cycles?.filter((cycle) => cycle.tenure_type === 'TRIAL') ?? [];
+    const regularCycles = plan.billing_cycles?.filter((cycle) => cycle.tenure_type === 'REGULAR') ?? [];
+    const trial = trialCycles[0];
+    const regular = regularCycles[0];
+    const valid = Boolean(
+      response.ok &&
+        plan.id === planId &&
+        plan.status === 'ACTIVE' &&
+        trialCycles.length === 1 &&
+        trial?.frequency?.interval_unit === 'MONTH' &&
+        Number(trial.frequency.interval_count ?? 1) === 1 &&
+        Number(trial.total_cycles) === 1 &&
+        regularCycles.length === 1 &&
+        regular?.frequency?.interval_unit === 'MONTH' &&
+        Number(regular.frequency.interval_count ?? 1) === 1 &&
+        Number(regular.total_cycles) === 0 &&
+        regular.pricing_scheme?.fixed_price?.currency_code === 'USD' &&
+        regular.pricing_scheme.fixed_price.value === expectedAmount
+    );
+    result = {
+      valid,
+      issue: valid
+        ? null
+        : `El plan ${tier === 'pro' ? 'Pro' : 'Negocio'} de PayPal debe estar activo, cobrar $${expectedAmount} USD al mes e incluir exactamente 1 mes de prueba gratis.`,
+    };
+  } catch {
+    result = {
+      valid: false,
+      issue: `No se pudo comprobar el plan ${tier === 'pro' ? 'Pro' : 'Negocio'} con PayPal.`,
+    };
+  }
+  paypalPlanCache.set(cacheKey, { checkedAt: Date.now(), result });
+  return result;
+}
+
+interface PayPalSubscriptionResponse {
+  id?: string;
+  status?: 'APPROVAL_PENDING' | 'APPROVED' | 'ACTIVE' | 'SUSPENDED' | 'CANCELLED' | 'EXPIRED';
+  plan_id?: string;
+  custom_id?: string;
+  billing_info?: {
+    next_billing_time?: string;
+    final_payment_time?: string;
+    cycle_executions?: Array<{ tenure_type?: 'TRIAL' | 'REGULAR'; cycles_remaining?: number }>;
+  };
+  status_update_time?: string;
+}
+
+interface PayPalPlanResponse {
+  id?: string;
+  status?: string;
+  billing_cycles?: Array<{
+    frequency?: { interval_unit?: string; interval_count?: number };
+    tenure_type?: 'TRIAL' | 'REGULAR';
+    total_cycles?: number;
+    pricing_scheme?: { fixed_price?: { value?: string; currency_code?: string } };
+  }>;
+}
+
+interface PayPalPlanValidation {
+  valid: boolean;
+  issue: string | null;
+}
+
+async function fetchPayPalSubscription(
+  paypal: ReturnType<typeof getPayPalConfig>,
+  subscriptionId: string
+): Promise<PayPalSubscriptionResponse> {
+  const token = await getPayPalAccessToken(paypal);
+  const response = await fetch(
+    `${paypal.apiBase}/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const data = (await response.json()) as PayPalSubscriptionResponse;
+  if (!response.ok || !data.id) throw new Error('PayPal no confirmó la suscripción.');
+  return data;
+}
+
+function mapPayPalSubscription(
+  data: PayPalSubscriptionResponse,
+  user: VerifiedUser,
+  plan: 'pro' | 'business',
+  previous?: ServerSubscriptionRecord
+): ServerSubscriptionRecord {
+  const nextBilledAt = data.billing_info?.next_billing_time ?? previous?.nextBilledAt;
+  const trialStillRunning = Boolean(
+    data.billing_info?.cycle_executions?.some(
+      (cycle) => cycle.tenure_type === 'TRIAL' && (cycle.cycles_remaining ?? 0) > 0
+    )
+  );
+  const trialEndsAt = trialStillRunning ? nextBilledAt : undefined;
+  const cancelledButStillWithinPeriod =
+    data.status === 'CANCELLED' && Boolean(nextBilledAt && Date.parse(nextBilledAt) > Date.now());
+  const status: ServerSubscriptionRecord['status'] =
+    data.status === 'ACTIVE'
+      ? trialStillRunning
+        ? 'trialing'
+        : 'active'
+      : cancelledButStillWithinPeriod
+        ? 'active'
+      : data.status === 'SUSPENDED'
+        ? 'past_due'
+        : 'cancelled';
+  return {
+    userId: user.uid,
+    email: user.email,
+    plan,
+    status,
+    provider: 'paypal',
+    providerSubscriptionId: data.id,
+    trialEndsAt,
+    nextBilledAt,
+    currentPeriodEnd: nextBilledAt,
+    cancelAtPeriodEnd: data.status === 'CANCELLED',
+    updatedAt: data.status_update_time ?? new Date().toISOString(),
+  };
+}
+
 interface PaddlePriceCheckResult {
   ok: boolean;
   trialConfigured: boolean;
@@ -236,6 +620,8 @@ interface PaddlePriceCheckResult {
 
 const paddlePriceCache = new Map<string, { checkedAt: number; result: PaddlePriceCheckResult }>();
 const paddleSubSyncTimestamp = new Map<string, number>();
+const paypalPlanCache = new Map<string, { checkedAt: number; result: PayPalPlanValidation }>();
+let paypalAccessTokenCache: { value: string; expiresAt: number } | null = null;
 
 function computeFirstChargeDateIso(interval: 'day' | 'week' | 'month' | 'year', frequency: number): string {
   const now = new Date();
@@ -955,6 +1341,20 @@ const PORT = Number(process.env.PORT || 3000);
   // --- STAGE 3: PADDLE BILLING (SANDBOX ONLY — CARDS & PAYPAL · 1-MONTH FREE TRIAL) ---
   app.get('/api/billing/config', async (_req, res) => {
     const paddle = getPaddleConfig();
+    const paypal = getPayPalConfig();
+    const durableStoreAvailable = await isDurableSubscriptionStoreAvailable();
+    const [proPlan, businessPlan] = await Promise.all([
+      paypal.configured
+        ? validatePayPalPlan(paypal, paypal.planIdPro, 'pro')
+        : Promise.resolve<PayPalPlanValidation>({ valid: false, issue: null }),
+      paypal.configured && paypal.planIdBusiness
+        ? validatePayPalPlan(paypal, paypal.planIdBusiness, 'business')
+        : Promise.resolve<PayPalPlanValidation>({
+            valid: false,
+            issue: 'El plan Negocio de PayPal aún no está configurado.',
+          }),
+    ]);
+    const paypalPaymentsEnabled = paypal.paymentsEnabled && durableStoreAvailable && proPlan.valid;
     const defaultFirstCharge = computeFirstChargeDateIso('month', 1);
 
     const [proPrice, bizPrice] = await Promise.all([
@@ -968,11 +1368,22 @@ const PORT = Number(process.env.PORT || 3000);
 
     res.json({
       ok: true,
-      paymentsEnabled: paddle.paymentsEnabled,
+      paymentsEnabled: paypalPaymentsEnabled,
       paddleConfigured: paddle.paddleConfigured,
       paddleEnv: paddle.env,
       sandboxGuardError: paddle.sandboxGuardError,
       clientToken: paddle.clientToken,
+      paypalConfigured: paypal.configured,
+      durableSubscriptionStoreConfigured: durableStoreAvailable,
+      paypalEnv: paypal.env,
+      paypalClientId: paypal.clientId,
+      paypalPlanIdPro: paypal.planIdPro,
+      paypalPlanIdBusiness: paypal.planIdBusiness,
+      paymentSetupMessage: !paypal.configured
+        ? 'Falta configurar PAYPAL_ENV, PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET y PAYPAL_PLAN_ID_PRO en el servidor.'
+        : !durableStoreAvailable
+          ? 'Los pagos están detenidos hasta configurar FIREBASE_SERVICE_ACCOUNT_JSON para conservar suscripciones en la nube.'
+          : proPlan.issue,
       announcement: serverState.settings.announcement,
       plans: [
         {
@@ -990,23 +1401,27 @@ const PORT = Number(process.env.PORT || 3000);
           id: 'pro',
           monthlyUsd: 3.99,
           maxProducts: null,
-          configured: paddle.proConfigured,
-          trialDays: proPrice?.trialDays ?? null,
-          trialMonths: proPrice?.trialMonths ?? 1,
-          trialConfigured: proPrice ? proPrice.trialConfigured : null,
-          priceIssue: proPrice?.issue ?? null,
-          firstChargeDateIso: proPrice?.firstChargeDateIso ?? defaultFirstCharge,
+          configured: paypalPaymentsEnabled,
+          trialDays: 30,
+          trialMonths: 1,
+          trialConfigured: paypalPaymentsEnabled,
+          priceIssue: !durableStoreAvailable
+            ? 'Falta conectar el almacenamiento seguro de suscripciones de Firebase en el servidor.'
+            : proPlan.issue,
+          firstChargeDateIso: defaultFirstCharge,
         },
         {
           id: 'business',
           monthlyUsd: 7.99,
           maxProducts: null,
-          configured: paddle.businessConfigured,
-          trialDays: bizPrice?.trialDays ?? null,
-          trialMonths: bizPrice?.trialMonths ?? 1,
-          trialConfigured: bizPrice ? bizPrice.trialConfigured : null,
-          priceIssue: bizPrice?.issue ?? null,
-          firstChargeDateIso: bizPrice?.firstChargeDateIso ?? defaultFirstCharge,
+          configured: Boolean(paypalPaymentsEnabled && paypal.planIdBusiness && businessPlan.valid),
+          trialDays: 30,
+          trialMonths: 1,
+          trialConfigured: Boolean(paypalPaymentsEnabled && paypal.planIdBusiness && businessPlan.valid),
+          priceIssue: !durableStoreAvailable
+            ? 'Falta conectar el almacenamiento seguro de suscripciones de Firebase en el servidor.'
+            : businessPlan.issue,
+          firstChargeDateIso: defaultFirstCharge,
         },
       ],
     });
@@ -1023,9 +1438,45 @@ const PORT = Number(process.env.PORT || 3000);
     persistServerState();
 
     const paddle = getPaddleConfig();
+    const paypal = getPayPalConfig();
+    const durableStoreAvailable = await isDurableSubscriptionStoreAvailable();
     let record = serverState.subscriptions[user.uid] ?? null;
+    if (paypal.durableStoreConfigured) {
+      try {
+        record = (await readDurableSubscription(user.uid)) ?? record;
+      } catch {
+        // Retain the last server-verified in-memory record during a brief Firestore outage.
+      }
+    }
     const forceSync = req.query.force === '1';
     const lastSync = paddleSubSyncTimestamp.get(user.uid) ?? 0;
+
+    if (
+      paypal.configured &&
+      paypal.durableStoreConfigured &&
+      record?.provider === 'paypal' &&
+      record.providerSubscriptionId &&
+      (forceSync || Date.now() - lastSync > 15_000)
+    ) {
+      try {
+        const data = await fetchPayPalSubscription(paypal, record.providerSubscriptionId);
+        const mappedPlan =
+          data.plan_id === paypal.planIdPro
+            ? 'pro'
+            : paypal.planIdBusiness && data.plan_id === paypal.planIdBusiness
+              ? 'business'
+              : null;
+        if (mappedPlan && data.custom_id === user.uid) {
+          record = mapPayPalSubscription(data, user, mappedPlan, record);
+          await writeDurableSubscription(record);
+          serverState.subscriptions[user.uid] = record;
+          persistServerState();
+        }
+        paddleSubSyncTimestamp.set(user.uid, Date.now());
+      } catch {
+        // Keep the last server-verified state during a temporary PayPal outage.
+      }
+    }
 
     if (
       paddle.paddleConfigured &&
@@ -1061,13 +1512,174 @@ const PORT = Number(process.env.PORT || 3000);
     res.json({
       ok: true,
       subscription: record,
-      paymentsEnabled: paddle.paymentsEnabled,
+      paymentsEnabled: paypal.paymentsEnabled && durableStoreAvailable,
       paddleConfigured: paddle.paddleConfigured,
       paddleEnv: paddle.env,
       sandboxGuardError: paddle.sandboxGuardError,
+      paypalConfigured: paypal.configured,
+      durableSubscriptionStoreConfigured: durableStoreAvailable,
+      paypalEnv: paypal.env,
+      paymentSetupMessage: !paypal.configured
+        ? 'Falta configurar las credenciales seguras de PayPal en el servidor.'
+        : !durableStoreAvailable
+          ? 'Los pagos están detenidos hasta conectar el almacenamiento seguro de suscripciones de Firebase.'
+          : null,
       announcement: serverState.settings.announcement,
     });
   });
+
+  app.post(
+    '/api/billing/paypal/verify-subscription',
+    verifyFirebaseAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const paypal = getPayPalConfig();
+      if (!paypal.paymentsEnabled) {
+        res.status(503).json({ ok: false, error: 'PayPal no está configurado todavía en el servidor.' });
+        return;
+      }
+      const subscriptionId =
+        typeof req.body?.subscriptionId === 'string' ? req.body.subscriptionId.trim() : '';
+      if (!/^I-[A-Za-z0-9]{1,48}$/.test(subscriptionId)) {
+        res.status(400).json({ ok: false, error: 'Identificador de suscripción PayPal inválido.' });
+        return;
+      }
+
+      try {
+        const user = req.verifiedUser!;
+        const data = await fetchPayPalSubscription(paypal, subscriptionId);
+        const plan =
+          data.plan_id === paypal.planIdPro
+            ? 'pro'
+            : paypal.planIdBusiness && data.plan_id === paypal.planIdBusiness
+              ? 'business'
+              : null;
+        if (!plan || data.custom_id !== user.uid || data.status !== 'ACTIVE') {
+          res.status(403).json({
+            ok: false,
+            error: 'PayPal no confirmó un plan activo asociado a tu cuenta.',
+          });
+          return;
+        }
+
+        const configuredPlanId = plan === 'pro' ? paypal.planIdPro : paypal.planIdBusiness;
+        const planValidation = configuredPlanId
+          ? await validatePayPalPlan(paypal, configuredPlanId, plan)
+          : { valid: false, issue: 'El plan de PayPal no está configurado.' };
+        if (!planValidation.valid) {
+          try {
+            await cancelPayPalSubscription(
+              paypal,
+              subscriptionId,
+              'Cancelled because the TodoStock plan terms could not be verified'
+            );
+          } catch {
+            // The response tells the customer the plan needs attention in PayPal.
+          }
+          res.status(409).json({
+            ok: false,
+            error: planValidation.issue ?? 'No se pudieron verificar el precio y el período de prueba de PayPal.',
+          });
+          return;
+        }
+
+        if (!(await isDurableSubscriptionStoreAvailable())) {
+          try {
+            await cancelPayPalSubscription(
+              paypal,
+              subscriptionId,
+              'Cancelled because TodoStock could not verify durable subscription storage'
+            );
+          } catch {
+            // Report the storage problem below; never activate access without durable storage.
+          }
+          res.status(503).json({
+            ok: false,
+            error: 'TodoStock no pudo guardar de forma segura la suscripción. PayPal intentó cancelarla para evitar cobros sin acceso.',
+          });
+          return;
+        }
+
+        const record = mapPayPalSubscription(data, user, plan);
+        try {
+          await writeDurableSubscription(record);
+        } catch {
+          try {
+            await cancelPayPalSubscription(
+              paypal,
+              subscriptionId,
+              'Cancelled because TodoStock could not save the subscription record'
+            );
+          } catch {
+            // The response directs the customer to check PayPal if automatic cancellation failed.
+          }
+          throw new Error('No se pudo guardar la suscripción de forma segura. Verifica en PayPal si la cancelación quedó confirmada.');
+        }
+        serverState.subscriptions[user.uid] = record;
+        paddleSubSyncTimestamp.set(user.uid, Date.now());
+        persistServerState();
+        res.json({ ok: true, verified: true, subscription: record });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'No se pudo verificar con PayPal.';
+        res.status(502).json({ ok: false, error: message });
+      }
+    }
+  );
+
+  app.post(
+    '/api/billing/paypal/cancel',
+    verifyFirebaseAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const user = req.verifiedUser!;
+      const paypal = getPayPalConfig();
+      let current = serverState.subscriptions[user.uid];
+      if (paypal.durableStoreConfigured) {
+        try {
+          current = (await readDurableSubscription(user.uid)) ?? current;
+        } catch {
+          // Keep the last server-verified in-memory record if Firestore is briefly unavailable.
+        }
+      }
+      if (
+        !current ||
+        current.provider !== 'paypal' ||
+        !current.providerSubscriptionId ||
+        (current.status !== 'active' && current.status !== 'trialing')
+      ) {
+        res.status(400).json({ ok: false, error: 'No se encontró una suscripción PayPal activa para cancelar.' });
+        return;
+      }
+
+      if (!paypal.paymentsEnabled) {
+        res.status(503).json({ ok: false, error: 'PayPal no está configurado.' });
+        return;
+      }
+
+      try {
+        await cancelPayPalSubscription(
+          paypal,
+          current.providerSubscriptionId,
+          'Cancelled by subscriber in TodoStock'
+        );
+
+        const data = await fetchPayPalSubscription(paypal, current.providerSubscriptionId);
+        const record = mapPayPalSubscription(data, user, current.plan as 'pro' | 'business', current);
+        await writeDurableSubscription(record);
+        serverState.subscriptions[user.uid] = record;
+        persistServerState();
+        res.json({
+          ok: true,
+          subscription: record,
+          message:
+            record.status === 'active'
+              ? 'La renovación fue cancelada en PayPal. Mantendrás el acceso hasta el final del período actual.'
+              : 'La suscripción fue cancelada en PayPal.',
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Error al cancelar con PayPal.';
+        res.status(502).json({ ok: false, error: message });
+      }
+    }
+  );
 
   app.post(
     '/api/billing/paddle/create-transaction',
