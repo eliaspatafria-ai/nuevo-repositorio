@@ -16,10 +16,10 @@ TodoStock es una aplicación web instalable (PWA) con integración de Firebase A
   - Visible y accesible únicamente cuando inicias sesión con el correo verificado configurado en la variable de servidor `ADMIN_EMAIL`.
   - Ese correo recibe el Plan Negocio sin cobro; no se necesita compartir la contraseña ni crear un acceso especial para otros usuarios.
   - Validado en el servidor (`/api/admin/*`) y blindado en `firestore.rules`.
-- **Planes y Paddle Billing (Métodos automáticos · Solo Sandbox)**:
+- **Planes y pagos**:
   - **Plan Gratis ($0/mes)**: Hasta 50 productos, búsqueda e IA.
-  - **Plan Pro ($3,99/mes)** y **Plan Negocio ($7,99/mes)**: Desbloqueados únicamente cuando Paddle Sandbox confirma el pago en el servidor o mediante webhook verificado (o cuando el administrador asigna el plan).
-  - Bloqueado estrictamente a **Paddle Sandbox** (`https://sandbox-api.paddle.com`): rechaza credenciales de producción (`pdl_live_` / `live_` / `PADDLE_ENV=live`) y mantiene los pagos desactivados hasta configurar las variables de prueba.
+  - **Plan Pro ($3,99/mes)** y **Plan Negocio ($7,99/mes)**: PayPal valida la suscripción directamente en el servidor antes de activar el plan. El Negocio requiere su propio plan configurado en PayPal.
+  - Las suscripciones históricas de Paddle siguen teniendo rutas de consulta/cancelación como compatibilidad; el flujo nuevo de compra usa PayPal.
 
 ---
 
@@ -33,28 +33,25 @@ TodoStock es una aplicación web instalable (PWA) con integración de Firebase A
 
 ---
 
-## 2. Cómo configurar Paddle Sandbox (métodos de pago automáticos)
+## 2. Configuración de suscripciones PayPal
 
-1. Crea una cuenta de pruebas en [sandbox-vendors.paddle.com](https://sandbox-vendors.paddle.com).
-2. En **Catalog → Products**, crea dos productos recurrentes mensuales en Sandbox con **1 mes de prueba gratis (Trial period: 1 month)** y copia sus **Price ID** (`pri_...`):
-   - **TodoStock Plan Pro**: `$3.99 USD / mes` · Trial period: `1 month` → copia su `pri_...`
-   - **TodoStock Plan Negocio**: `$7.99 USD / mes` · Trial period: `1 month` → copia su `pri_...`
-3. En **Developer tools → Authentication**:
-   - Crea o copia tu **API Key de Sandbox** (`pdl_sdbx_apikey_...`).
-   - Crea o copia tu **Client-side token de Sandbox** (`test_...`).
-4. En **Developer tools → Notifications**, crea un destino apuntando a `https://TU-DOMINIO/api/billing/webhook/paddle` y copia el **Secret key** (`pdl_ntfset_...`).
-5. En **Secrets / Variables de entorno** del servidor, agrega:
-   - `PADDLE_ENV` = `sandbox`
-   - `PADDLE_API_KEY` = tu API Key de Sandbox (`pdl_sdbx_...`)
-   - `PADDLE_WEBHOOK_SECRET` = tu Secret de notificación (`pdl_ntfset_...`)
-   - `PADDLE_PRICE_ID_PRO` = `pri_...` del Plan Pro ($3,99)
-   - `PADDLE_PRICE_ID_BUSINESS` = `pri_...` del Plan Negocio ($7,99)
-   - `PADDLE_CLIENT_TOKEN` = tu Client-side token (`test_...`)
-6. Reinicia el servidor. TodoStock rechazará cualquier credencial de producción y solo permitirá pagos simulados en Paddle Sandbox.
+Configura las siguientes variables únicamente en los secretos privados del servidor (por ejemplo, Render → Environment). Nunca publiques el Client Secret ni lo pongas en variables `VITE_`:
+
+- `PAYPAL_ENV` = `live` para producción o `sandbox` para pruebas.
+- `PAYPAL_CLIENT_ID` y `PAYPAL_CLIENT_SECRET` = credenciales de una app PayPal del mismo entorno.
+- `PAYPAL_PLAN_ID_PRO` = ID del plan recurrente Pro ($3.99 USD por mes, con un mes de prueba).
+- `PAYPAL_PLAN_ID_BUSINESS` = ID del plan Negocio ($7.99 USD por mes, con un mes de prueba).
+- `FIREBASE_SERVICE_ACCOUNT_JSON` = JSON minificado de una cuenta de servicio dedicada del proyecto Firebase existente, con el rol Firestore User (`roles/datastore.user`). En Render, es preferible subirlo como Secret File `todostock-service-account.json`; el servidor lo leerá desde `/etc/secrets/todostock-service-account.json`. También se puede indicar otra ruta privada con `FIREBASE_SERVICE_ACCOUNT_FILE`. TodoStock usa la cuenta para guardar suscripciones en `subscriptions/{uid}`, una colección a la que el navegador no puede escribir.
+
+El servidor de Firestore usa credenciales IAM y no las reglas del navegador; esta cuenta puede leer y escribir datos de Firestore del proyecto. Usa una cuenta dedicada, no le des rol Owner/Admin y no copies su clave privada a GitHub, al navegador ni al chat. Guárdala solo en los secretos del servidor. El servidor comprueba que corresponda al mismo proyecto y que Firestore responda; mantiene los pagos desactivados si falta o no funciona el almacenamiento permanente. Si falta el ID de Negocio, ese plan queda deshabilitado. Verifica primero los planes en Sandbox; usa `live` solo cuando credenciales, planes y almacenamiento estén comprobados.
+
+## 3. Compatibilidad de Paddle
+
+No elimines las variables antiguas de Paddle mientras existan suscripciones de ese proveedor que deban consultarse o cancelarse. El checkout nuevo ya no las necesita.
 
 ---
 
-## 3. Estado de despliegue en la nube y Google Play
+## 4. Estado de despliegue en la nube y Google Play
 
 La carpeta `/android` contiene una base **Trusted Web Activity (TWA)**, no un paquete listo para publicar. El dominio y la firma deben configurarse primero:
 
@@ -63,6 +60,6 @@ La carpeta `/android` contiene una base **Trusted Web Activity (TWA)**, no un pa
 3. Abre `/android` en **Android Studio**, reemplaza `todostock.onrender.com` en `/android/app/build.gradle` por tu dominio real y genera el `.aab` firmado (**Build → Generate Signed Bundle / APK → Android App Bundle**).
 4. Sube el `.aab` desde tu cuenta en [play.google.com/console](https://play.google.com/console) y copia la huella **SHA-256** de firma de app en las variables del servidor (`ANDROID_PACKAGE_NAME=com.todostock.app` y `ANDROID_SHA256_FINGERPRINT`) para habilitar `/.well-known/assetlinks.json`.
 
-## 4. Preparación para todas las tiendas
+## 5. Preparación para todas las tiendas
 
 Consulta [`PUBLICACION_TIENDAS.md`](./PUBLICACION_TIENDAS.md) para ver el estado real de Firebase/nube, pagos, Google Play, App Store, Microsoft Store y Steam, así como los requisitos pendientes del propietario. No se ha generado ni firmado un paquete de producción.
