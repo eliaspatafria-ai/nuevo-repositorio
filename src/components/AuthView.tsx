@@ -114,7 +114,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
       </main>
 
       <footer className="max-w-5xl w-full mx-auto text-center text-xs text-slate-400 dark:text-slate-500">
-        TodoStock · {t(language, 'tagline')}
+        <div>TodoStock · {t(language, 'tagline')}</div>
+        <a
+          href="/recursos/"
+          className="inline-block mt-2 text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 font-medium"
+        >
+          {language === 'es' ? 'Guías de inventario' : 'Inventory guides'}
+        </a>
       </footer>
     </div>
   );
