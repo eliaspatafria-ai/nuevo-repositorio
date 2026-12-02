@@ -10,7 +10,6 @@ export type AppView =
   | 'alerts'
   | 'restock'
   | 'movements'
-  | 'reports'
   | 'team'
   | 'catalog'
   | 'plans'

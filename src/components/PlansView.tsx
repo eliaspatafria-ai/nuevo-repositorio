@@ -272,14 +272,14 @@ export const PlansView: React.FC<PlansViewProps> = ({
             'Productos ilimitados',
             'Fotos de productos en la nube',
             'Facturas, garantías y lectura IA de documentos',
-            'Alertas automáticas de garantías y copias de seguridad',
+            'Alertas dentro de la app de vencimientos y garantías; copias de seguridad',
           ]
         : [
             '1-month free trial ($0 today · payment method required)',
             'Unlimited products',
             'Cloud product photos',
             'Invoices, warranties & AI document reader',
-            'Automatic warranty alerts & full backups',
+            'In-app product expiry and warranty alerts; full backups',
           ],
     },
     {
@@ -293,14 +293,12 @@ export const PlansView: React.FC<PlansViewProps> = ({
             'Todo lo incluido en Plan Pro',
             'Varios usuarios con roles en el equipo',
             'Control avanzado multi-bodega',
-            'Estadísticas de márgenes y reportes',
           ]
         : [
             '1-month free trial ($0 today · payment method required)',
             'Everything in Pro Plan',
             'Multi-user team collaboration',
             'Advanced multi-warehouse control',
-            'Margin statistics & executive reports',
           ],
     },
   ];
