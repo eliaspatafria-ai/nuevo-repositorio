@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   ArrowLeftRight,
-  BarChart3,
   Bell,
   Building2,
   ClipboardList,
@@ -99,7 +98,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       highlight: restockCount > 0,
     },
     { id: 'movements', label: t(language, 'navMovements'), icon: ArrowLeftRight },
-    { id: 'reports', label: t(language, 'navReports'), icon: BarChart3 },
     { id: 'team', label: t(language, 'navTeam'), icon: Users },
     { id: 'catalog', label: t(language, 'navCatalog'), icon: FolderKanban },
     { id: 'plans', label: t(language, 'navPlans'), icon: CreditCard },

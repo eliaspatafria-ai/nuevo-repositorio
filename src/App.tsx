@@ -18,7 +18,6 @@ import { MovementsView } from './components/MovementsView';
 import { ProductModal } from './components/ProductModal';
 import { OfflineIndicator } from './components/PWAComponents';
 import { PlansView } from './components/PlansView';
-import { ReportsView } from './components/ReportsView';
 import { RestockView } from './components/RestockView';
 import { Sidebar } from './components/Sidebar';
 import { TeamView } from './components/TeamView';
@@ -358,18 +357,6 @@ export default function App() {
               workspace={activeWorkspace}
               movements={movements}
               onOpenNewMovement={() => handleOpenNewMovement()}
-            />
-          )}
-
-          {activeView === 'reports' && (
-            <ReportsView
-              workspace={activeWorkspace}
-              items={workspaceItems}
-              movements={movements}
-              language={language}
-              hasConfirmedPro={hasConfirmedPro}
-              hasConfirmedBusiness={hasConfirmedBusiness}
-              onGoToPlans={() => setActiveView('plans')}
             />
           )}
 

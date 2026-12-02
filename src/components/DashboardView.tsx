@@ -48,7 +48,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const stats = useMemo(() => {
     let totalUnits = 0;
     let totalCostValue = 0;
-    let totalRetailValue = 0;
     let lowCount = 0;
     let outCount = 0;
     let expiringCount = 0;
@@ -59,10 +58,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       totalUnits += item.quantity;
       const itemValue = item.quantity * item.unitCost;
       totalCostValue += itemValue;
-      if (item.salePrice !== undefined) {
-        totalRetailValue += item.quantity * item.salePrice;
-      }
-
       const status = getStockStatus(item);
       if (status === 'out') outCount += 1;
       else if (status === 'low') lowCount += 1;
@@ -105,7 +100,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       totalProducts: items.length,
       totalUnits,
       totalCostValue,
-      totalRetailValue,
       lowCount,
       outCount,
       expiringCount,
@@ -231,9 +225,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {formatCurrency(stats.totalCostValue, workspace.currency)}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {workspace.mode === 'negocio' && stats.totalRetailValue > 0
-              ? `${isEs ? 'Venta est.' : 'Est. retail'}: ${formatCurrency(stats.totalRetailValue, workspace.currency)}`
-              : `${stats.categories.length} ${isEs ? 'categorías activas' : 'active categories'}`}
+            {stats.categories.length} {isEs ? 'categorías activas' : 'active categories'}
           </div>
         </div>
 

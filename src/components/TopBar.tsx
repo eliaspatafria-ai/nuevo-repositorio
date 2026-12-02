@@ -26,7 +26,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     alerts: t(language, 'navAlerts'),
     restock: t(language, 'navRestock'),
     movements: t(language, 'navMovements'),
-    reports: t(language, 'navReports'),
     team: t(language, 'navTeam'),
     catalog: t(language, 'navCatalog'),
     plans: t(language, 'navPlans'),
